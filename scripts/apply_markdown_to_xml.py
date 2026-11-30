@@ -125,7 +125,7 @@ def parse_markdown_chapter(path: Path, index: int) -> dict[str, Any]:
     chapter_id = chapter_id_from_markdown(raw, f"ch_{index}")
     chapter = {
         "id": chapter_id,
-        "title": title_from_markdown(raw, f"Chapter {index}"),
+        "title": title_from_markdown(raw, f"第{index}章 待补标题"),
         "level": 1,
         "content": "",
         "subsections": [],
@@ -149,6 +149,8 @@ def parse_markdown_chapter(path: Path, index: int) -> dict[str, Any]:
             level = len(match.group(1))
             if level == 1:
                 continue
+            if level > 3:
+                raise ValueError(f"{path}: 正文默认只支持三级标题；更深标题请按学院要求单独处理")
             if level in {2, 3}:
                 flush()
                 title = match.group(2).strip().rstrip("#").strip()
@@ -192,16 +194,17 @@ def parse_markdown_chapter(path: Path, index: int) -> dict[str, Any]:
 
 
 def load_markdown_into_state(project: Path, state: dict[str, Any]) -> dict[str, Any]:
-    chapters = state.get("thesis", {}).get("chapters") or []
-    l1 = [c for c in chapters if int(c.get("level") or 1) == 1] or chapters
     drafts = discover_markdown_drafts(project)
-    uses_standard_contract = bool(drafts) and all(p.stem.lower().endswith("_draft") for p in drafts)
-    if drafts and (not uses_standard_contract or len(l1) != len(drafts)):
+    if drafts:
         chapters = [parse_markdown_chapter(path, i) for i, path in enumerate(drafts, start=1)]
         state.setdefault("thesis", {})["chapters"] = chapters
     else:
-        for chapter, draft in zip(l1, drafts):
-            apply_content_to_chapter(chapter, draft.read_text(encoding="utf-8"))
+        chapters = state.get("thesis", {}).get("chapters") or []
+    from usst_profile import strip_navigation
+    for filename, key in (("abstract_zh.md", "abstractZh"), ("abstract_en.md", "abstractEn")):
+        path = project / "02_front_matter" / filename
+        if path.exists():
+            state.setdefault("thesis", {})[key] = strip_navigation(path.read_text(encoding="utf-8"))
     generated_refs = render_markdown_references(chapters)
     refs = list(state.get("references") or [])
     existing_ids = {int(ref.get("id") or 0) for ref in refs}

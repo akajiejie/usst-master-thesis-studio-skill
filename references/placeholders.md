@@ -1,36 +1,28 @@
-# Placeholder Protocol
+# 占位符协议
 
-The Markdown layer uses explicit tags so the XML layer can write deterministic Word nodes.
+占位符保持稳定，用于把 Markdown 中的学术元素写入 Word。任何待检索、待补图或待补数据都必须在检查报告中保留，不能自动变成已完成的学术事实。
 
-## Tags
+| 标签 | 写回行为 |
+| --- | --- |
+| `[[FIG:图题]]` | 插图位置与下方图题，编号“图 2.1　图题”；真实图另行嵌入 |
+| `[[TBL:表题]]` | 上方表题与真实 Word 表格，编号“表 2.1　表题” |
+| `[[EQ:公式]]` | 居中 OMML，右端括号编号（2.1） |
+| `[[SYM:表达式]]` | 行内 OMML，该段单倍行距、段前后各 3 pt |
+| `[[REF:n]]` | 已确认文献的稳定数字 ID，按首次出现重排为上标引用 |
+| `[[REF:KEYWORD_PLACEHOLDER: 关键词]]` | 待检索文献，原样保留并报告，不创建虚假书目 |
+| `[[REF_FIG:图题或ID]]` | 对本章图片的引用，显示“图 2.1” |
+| `[[REF_TBL:表题或ID]]` | 对本章表格的引用，显示“表 2.1” |
+| `[[CODE:路径或说明]]`、`[[DATA:路径或说明]]` | 资产待办，正式交付前必须转写或解决 |
 
-- `[[FIG:description]]`: insert image placeholder paragraph plus caption. XML output uses `图 X-Y`.
-- `[[TBL:description]]`: insert table caption and a real Word `w:tbl` generated from structured rows or a known experiment-table description. XML output uses `表 X-Y`; generated tables must be thesis three-line tables.
-- `[[EQ:formula]]`: insert display formula. XML output uses OMML text with chapter-local numbering in `(chapter.index)` form, for example `(3.1)`.
-- `[[SYM:formula]]`: insert inline math symbol with OMML.
-- `[[REF:n]]`: insert numbered bibliography cross-reference as a superscript field.
-- `[[REF:KEYWORD_PLACEHOLDER: terms]]`: unresolved reference that can be normalized into a numeric ID.
-- `[[REF_FIG:description]]`: render a Markdown figure reference.
-- `[[REF_TBL:description]]`: render a Markdown table reference.
-- `[[CODE:path-or-description]]`: track code asset needs in Markdown.
-- `[[DATA:path-or-description]]`: track data asset needs in Markdown.
+- 占位符不相互嵌套；图表来源的引文放在独立说明段，不放进 `[[FIG:...]]` 或 `[[TBL:...]]` 标签内部。
+- 每次引用写成独立标签，如 `[[REF:1]][[REF:2]]`，不写 `[[REF:1,2]]`。数字是来源 ID，不必手工改为出现次序，脚本统一映射。
+- 图表支持稳定 ID：`[[FIG:系统流程|id=pipeline]]`、`[[REF_FIG:pipeline]]`。每个 ID 和图题必须唯一；不能靠集合长度给 ID 别名重复计数。
+- 正文写 `见[[REF_FIG:pipeline]]`，不手写最终图表号。找不到对应图表必须报告“未匹配”，不能猜配。
+- `[[TBL:表题]]` 后紧跟 Markdown 管道表时，表内行就是数据来源。缺少数据只生成“待补充”占位，禁止自动填入训练参数、性能对比或消融数值。
+- 图中中文轴题、单位、分图(a)(b)、清晰度、图不跨页均需视觉复核；如需双语图表题，英文在中文下方，编号相同。
+- 表格过长时需在排版阶段拆分并标“续表”；重复首行不等于已自动生成规范续表标题。
+- 附录标题如 `# 附录 A　补充推导`，附录图表为 A.1，公式默认（A-1），与正文独立；该公式分隔符来自原文例示，应对照官方模板核对。
 
-## Rules
+## 公式
 
-- Do not remove or rewrite placeholders during polishing.
-- Do not hard-code figure/table numbers in prose.
-- Write figure references as `如图[[REF_FIG:description]]所示` or `见[[REF_FIG:description]]`; write table references as `如表[[REF_TBL:description]]所示` or `见[[REF_TBL:description]]`. The writer renders them as `图X-Y` and `表X-Y`.
-- Multiple references must be split as `[[REF:1]][[REF:2]]`, not `[[REF:1,2]]`.
-- Descriptions should be stable because figure/table references are matched by description.
-- If `[[TBL:description]]` is immediately followed by a Markdown pipe table, the pipe table is the authoritative data source. The writer must use those rows and must not replace them with fallback sample rows.
-- `[[FIG:description]]` should use the same stable description as the figure caption or extracted figure manifest entry. Figure embedding may match by description first and by order only as a fallback.
-- Reverse-parsed assets may include Unicode math symbols such as `∈`, `ℝ`, `⊗`, `σ`, and `λ`. Keep them if they are already readable; do not force them back to LaTeX.
-
-## Formula Syntax
-
-- Use a limited LaTeX-style syntax inside `[[SYM:...]]` and `[[EQ:...]]`.
-- Prefer `\mathbb{R}` for real-number spaces, for example `[[SYM:X\in\mathbb{R}^{H\times W\times C}]]`.
-- Supported conversions include `\in`, `\times`, `\cap`, `\cup`, `\otimes`, `\sigma`, `\lambda`, `\frac{...}{...}`, `^{...}`, and `_{...}`.
-- The writer must convert supported LaTeX tokens to Word OMML structures or math symbols before XML writeback; raw backslash commands should not appear in the final Word body.
-- Display formula numbering must use an ASCII period between chapter and formula number, for example `(3.1)`, not `(3-1)` or `(3－1)`.
-- Reverse parsing should preserve real OMML formula text as `[[EQ:formula]]` or `[[SYM:formula]]`, after removing old equation numbers. Avoid generic `[[EQ:公式]]` placeholders unless the formula text cannot be recovered.
+支持有限 LaTeX：`\in`、`\times`、`\cap`、`\cup`、`\otimes`、`\sigma`、`\lambda`、`\mathbb{R}`、`\frac{a}{b}`、上下标等。保留可读 Unicode 数学符号。不能假定任意 LaTeX 都可无损转换；复杂矩阵、分段函数、脚注、交叉引用和反解析后的公式应对照源文件检查。待补公式不能变成笼统的“公式”后宣称完整。

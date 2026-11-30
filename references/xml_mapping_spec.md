@@ -1,67 +1,46 @@
-# XML Mapping Spec
+# Word XML 执行规范
 
-The Word execution layer uses Flat OPC XML, not Word 2003 XML and not ODF flat XML.
+## 文件与依赖
 
-## Required Parts
+执行层使用 Flat OPC `pkg:package`，不是 Word 2003 XML 或 ODF。必需 `/word/document.xml`、`/word/styles.xml`、`/word/_rels/document.xml.rels`；settings 用于域刷新。Python 3.10+，`lxml`；生成工作骨架和图片尺寸识别另用 `python-docx`。
 
-- `/word/document.xml`
-- `/word/styles.xml`
-- `/word/_rels/document.xml.rels`
-- `/word/settings.xml` when field refresh can be enabled
+`assets/usst_master_rules.json` 是排版默认值来源，`scripts/usst_profile.py` 将字体、字号、段间距、页边距、页眉页脚和三级标题样式落实到 XML。不要只更新文字说明而沿用旧模板样式。
 
-## Heading Detection
+## 项目状态与文字来源
 
-Detect heading styles with the same priority as the source project:
+- `institution=上海理工大学`、`degree=硕士`、`formatProfile=usst-master-2018`；规范版本、模板身份和待补的官方材料写入 state。
+- 初始化默认加载 `examples/USST_Master_Template.docx`，属于工作骨架；不加载旧高校模板。纯模板初始化创建空正文的可编辑大纲，只有显式反解析模式导入实际正文。
+- `03_chapters/ch*_draft.md` 优先；无此命名时兼容 `ch*.md` 并排除计划文件。按数字排序，每次重建章节树以反映增删节标题，不沿用旧 state 的标题树。全局文件标题 `#` 写为章标题一次，`##`、`###` 写为节与小节。
+- `02_front_matter/abstract_zh.md`、`abstract_en.md` 存摘要正文（可带文件导航标题）；关键词分别来自 state 的 `thesis.keywordsZh/keywordsEn`。
+- `11_back_matter/symbols.md`、`achievements.md`、`acknowledgements.md` 对应符号表、成果、致谢。`appendix_A.md`、`appendix_B.md` 等对应附录，文件首行标题为 `# 附录 A　名称`。附录按文件字母独立编号；不经过普通章节编号。
+- 前后置文件缺失时保留用户模板原内容，不能用默认摘要覆盖现有研究；工作骨架的待补文字仍需报告。已有文件只写其对应部分，不更改其他已确认材料。
 
-1. Paragraph styles with `w:outlineLvl` 0, 1, and 2 map to levels 1, 2, and 3.
-2. Prefer names containing `Heading 1`, `Heading1`, `标题 1`, or `标题1`.
-3. Prefer IDs containing `Heading1` or equal to the numeric level.
-4. Fallback to the first outline-level style found.
+## 标题与分节
 
-## Section Mapping
+检测优先采用 `outlineLvl=0/1/2`，并识别 Heading 1/2/3、标题 1/2/3 等。本校正文三层标题由实际章序产生显式中文章号与阿拉伯节号，设置 `numId=0` 屏蔽继承的自动编号。前置标题不进入目录；后置标题可进入目录但不作为正文章提取。
 
-Classify body nodes as:
+保护模板分节属性、头尾关系和页码起算；不得在正文更换时留下旧样例章节。多个正文分节的自定义模板需检查章与分节对应，无法安全替换时明确报错并给出原因。不能用 oddPage 分节制造空白页。工作骨架正文一个主分节，章首分页，前后各部分独立 nextPage 分节。
 
-- `heading`: level 1-3 body heading.
-- `front_title`: 摘要, Abstract, 目录.
-- `toc_title`: 插图目录, 表格目录.
-- `back_title`: 致谢, 参考文献, 作者简介, 附录, 攻读期间发表.
-- `paragraph`: normal body paragraph.
-- `table`: `w:tbl`.
-- `image_placeholder`: paragraph containing drawing/pict/VML shape.
-- `equation`: paragraph containing OMML.
-- `caption_figure` / `caption_table`: paragraph containing SEQ field.
+## 图表公式
 
-## Reverse Parse Behavior
+- 图题、表题和正文引用都使用 `.` 连接章号与序号。图别名与 ID 共享同一个序号。序号字段在每章第一次出现时显式重置，缓存值与刷新后的值一致。
+- 图下题、表上题。表格从真实 Markdown 行生成三线表；没有数据只写待补，禁止硬编码实验结果。表宽不超过左右页边距之间的版心宽度；首行重复、行不跨页，但续表题需分页复核。
+- 图片嵌入只替换有明确对应文件的占位段，按实际长宽比缩放至版心内。若未唯一匹配则报错，不按位置猜配。
+- 独立 OMML 公式用居中/右对齐制表位布置，括号编号位于右端，不把 `#(2.1)` 作为公式正文。正文公式（2.1），附录默认（A-1），附录设置有原文歧义提示。
+- 反解析可恢复部分 OMML 文本，但复杂结构不保证无损。保留原始 Word，逐式核验上下标、分式、矩阵等。
 
-Reverse parsing converts an existing user Word into a project workspace, but it is optional and should run only after user confirmation.
+## 书目与页眉
 
-- Use the same heading detection rules to assign paragraphs, figures, tables, and equations to the current level-1 chapter. Do not treat front matter, TOC, list-of-figures, list-of-tables, or loose placeholders as chapter assets.
-- A real embedded image is usable only when its paragraph contains a drawing/pict/VML relationship and the target media exists in `word/media`. Extract usable images to `04_figures/` and record chapter, caption, source relationship, file path, and `usable` in `figures_manifest.md` and `09_state/reverse_parse_assets.json`.
-- Figure captions usually follow the image paragraph, so prefer the next adjacent caption for images; fall back to the previous adjacent caption only if needed.
-- Word tables should be mapped under the current chapter. Prefer the previous adjacent table caption, then the next adjacent caption. Extract table cells into both Markdown and CSV under `05_tables/`, and mark empty or placeholder-like tables as not usable.
-- Chapter drafts should represent real tables as `[[TBL:caption]]` followed by a Markdown pipe table. On writeback, this real Markdown table takes priority over fallback generated rows.
-- Extract OMML formula text from `m:t`, not only from normal `w:t`. Standalone equations become `[[EQ:formula]]`; inline math becomes `[[SYM:formula]]`.
-- Strip existing equation numbers such as `#(2.1)` during reverse parsing. The writer regenerates equation numbers as `(chapter.index)` during XML writeback.
-- Do not emit generic formula placeholders such as `[[EQ:公式]]` when OMML text is available. If OMML text is missing, mark the formula as needing manual repair.
+附录中的独立参考文献暂不自动写回，遇 `[[REF:...]]` 会提示转人工处理。已有未托管书目保留原文并提示复核。
 
-## Writeback Behavior
+顺序编码按正文首次出现顺序建立显示编号，保证 REF 书签与书目对应；未解析的关键词引用保持可见待办。著者出版年制尚无自动写回实现，选择该制须明确转人工路径。
 
-- Preserve front matter and back matter.
-- Preserve the template's TOC, list-of-tables, and list-of-figures field paragraphs. During front-matter cleanup, replace only Abstract/摘要 body text; do not delete the existing TOC/list field result paragraphs because Word will refresh them through `w:updateFields=true`. Mark field begins dirty so Word refreshes the cached TOC/list content on open or when fields are updated.
-- Replace the body range from the first non-front level-1 heading up to the first back matter title or body `sectPr`.
-- Clone paragraph prototypes from the template for heading, body, caption, and reference nodes; generate `[[TBL:...]]` as a real Word table rather than cloning stale template sample tables.
-- Strip manual heading numbering before writing Word headings by default. This prevents numbered templates from producing duplicated headings such as `第五章 第5章 总结与展望`.
-- Discard Markdown file headers such as `# 第5章 总结与展望`; they are not body content.
-- Normalize Chinese/English spacing in body text while keeping spaces inside English phrases.
-- Convert supported LaTeX-style formula tokens before Word writeback. Inline `[[SYM:...]]` and display `[[EQ:...]]` should emit OMML structures for superscript, subscript, and fraction nodes where possible; raw commands such as `\in` and `\times` should not remain visible in Word.
-- Display `[[EQ:...]]` formula numbers as `(chapter.index)` with an ASCII period, for example `(3.1)`, unless `styleSettings.equationSeparator` is explicitly set for a different institution rule.
-- Center figure placeholders, figure captions, and table captions with `w:jc w:val="center"`.
-- Generate tables as three-line thesis tables matching the minimal template: table top border `single sz=12`, table bottom border `single sz=12`, first-row cell bottom border `single sz=4`, and left/right/insideH/insideV borders `none`. Set every table cell paragraph to `w:jc=center` and every cell to `w:vAlign=center`.
-- When the reference prototype has `w:numPr`, preserve it and do not write explicit `[n]` text. The bundled template uses `numId=4`, `lvlText="[%1]"`, and paragraph indentation `left=425` / `hanging=425`; cloned entries should keep that automatic numbering and hanging indent. Body citations should use `REF bookmark \r \h` so Word resolves the paragraph number. Only use manual `[n]` labels as a fallback when no reference numbering exists in the template.
-- Treat both standalone `w:sectPr` nodes and paragraph-contained `w:pPr/w:sectPr` nodes as protected section breaks. Never delete them while clearing TOC/list entries, replacing body content, or replacing reference entries, because they preserve the template's header/footer links and page-number restarts.
-- When a header uses a `STYLEREF` field for the level-1 heading, update the cached field-result text to the current first chapter title so the header is reasonable before Word refreshes fields.
-- Render `[[REF_FIG:...]]` and `[[REF_TBL:...]]` to chapter-local `图X-Y` and `表X-Y` text before creating paragraphs.
-- Insert `w:updateFields w:val="true"` into settings so Word refreshes TOC/fields.
-- Update header/footer STYLEREF fields to the detected level-1 heading style.
-- Preserve XML intermediate files in `09_state/`.
+页眉从摘要起，默认页眉为当前部分标题/正文 Heading 1 的 STYLEREF，偶数页为学校硕士论文名称。各节绑定的页眉单独处理，不能把所有前置页或后置页缓存都改成第一章。页脚 PAGE 域保留/刷新，五号 TNR 居中。字段刷新标记只能请求 Word 更新，不能保证打开前最终分页已确定。
+
+## 验证与交付
+
+1. `validate_xml_docx.py`：检查 Flat OPC 和 DOCX 包结构可重建。
+2. `check_usst_compliance.py`：检查输出 Word 的本校规则、缺项、未完成内容和文献对应，报告 JSON 写入 `09_state/usst_compliance_report.json`。有 errors 返回非零；`--strict` 将 warnings 也视为失败；人工项目始终列出。
+3. 更新 Word 所有域，渲染检查分页、目录缩进与页码、奇偶页眉、字体、图表公式和致谢页数。工作骨架必须更换官方前置页后才能作为正式提交稿。
+
+DOCX 输出名必须是单个 `.docx` 文件名，不接受绝对路径或目录穿越；已有同名输出默认不覆盖。初始化的 `--force` 仅补齐缺失文件，不重写 state 或原模板；反解析不删除现有目录。

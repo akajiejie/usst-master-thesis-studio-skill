@@ -1,46 +1,36 @@
-# Project Manifest
+# 论文项目事实
 
-## Basic Facts
+## 基本信息
 
-- Thesis title:
-- Degree type: Master's thesis
-- School/template: Southeast University style template
-- Discipline:
-- Research direction:
-- Research object:
-- Core method:
-- Innovation point:
+- 学校：上海理工大学
+- 学位：硕士
+- 规范依据：2018 年修订版；适用届次与学院补充要求待核对
+- 学院/专业/研究方向：
+- 中文题目/英文题目：
+- 研究问题/对象/方法/本人工作：
+- 当前阶段/写作模式/目标交付物：
+- 模拟或演示数据的授权及标识方式：默认不用于真实结论
 
-## User Status
+## 模板和前后置内容
 
-- Current stage:
-- Writing mode:
-- Existing thesis material:
-- Target output:
-- Simulation/example data allowed:
+- 原始模板：`01_template/original_template.docx`
+- 官方封面、中英文内封面、授权及声明：待补官方材料
+- 中文摘要/英文摘要：`02_front_matter/`
+- 中文关键词/英文关键词：state 的 keywordsZh / keywordsEn
+- 符号表/附录/成果一览/致谢：`11_back_matter/`
+- 著录制：默认顺序编码制；著者出版年制需人工写回
+- 当前 Word / XML / 合规报告：
 
-## Workspace
+## 资产与缺口
 
-- Template source: `01_template/original_template.docx`
-- Current Word output:
-- Current XML state: `09_state/current_working.xml`
-
-## Existing Assets
-
-| Type | Location | Related Chapter | Status | Notes |
+| 资产 | 位置 | 支持的章节或结论 | 来源与真实性状态 | 待补材料 |
 | --- | --- | --- | --- | --- |
-| References | `08_refs/` |  |  |  |
-| Code | `06_code/` |  |  |  |
-| Data | `07_data/` |  |  |  |
-| Figures | `04_figures/` |  |  |  |
-| Tables | `05_tables/` |  |  |  |
-| Drafts/notes |  |  |  |  |
+| 文献 | `08_refs/` | | | |
+| 代码 | `06_code/` | | | |
+| 数据 | `07_data/` | | | |
+| 图片 | `04_figures/` | | | |
+| 表格 | `05_tables/` | | | |
 
-## Missing Assets
+## 决策与适用规范差异
 
-| Needed Item | Related Chapter | Why Needed | Owner | Status |
-| --- | --- | --- | --- | --- |
-
-## Confirmed Assumptions
-
-- 
+记录已确认事实、必要推断及依据；PDF 未规定事项不得标为校方硬性要求。

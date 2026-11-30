@@ -1,0 +1,4 @@
+interface:
+  display_name: "上海理工大学硕士论文写作"
+  short_description: "依据上海理工大学规范规划与撰写硕士论文，管理真实材料并生成和检查 Word 文档"
+  default_prompt: "使用 $usst-master-thesis，依据随附规范和我的研究材料推进上海理工大学硕士论文写作。"

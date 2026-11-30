@@ -4,11 +4,11 @@ Use this workflow when the user asks to create, continue, revise, or export a ma
 
 ## Core Principle
 
-先问清楚，再写。先形成项目事实和资产清单，再进入提纲和章节草稿。所有确认过的信息都要落到 Markdown 或 `project_state.json`，不要只停留在对话里。
+先从现有项目和用户材料形成研究事实与资产清单；只询问当前任务必需且无法从材料确定的信息。写作范围已明确时直接推进，确认结果写入 Markdown 或 `project_state.json`。先读 `usst_requirements.md` 区分学校要求、实现约定与待核对事项。
 
 ## Intake Questions
 
-Start every new project by collecting these facts:
+新项目读取或补齐以下信息；不要把清单变成每次都重复询问的问卷：
 
 - 论文题目：是否已经确定；是否需要辅助拟题。
 - 学科方向：专业、研究领域、应用场景。
@@ -18,10 +18,11 @@ Start every new project by collecting these facts:
 - 期望模式：快速完整初稿、边确认边写、续写已有内容、根据代码/数据转写、只做 Word 写回。
 - 已有资产：Word、Markdown、PDF、笔记、参考文献、代码、数据、图片、表格、公式、实验记录。
 - 若已有 Word：确认它是格式模板、已有论文内容，还是二者兼有；询问是否需要反解析章节、图、表、公式。
-- 若用户选择反解析：先问反解析后想做什么，是资产盘点、继续写作、修订润色、补缺失章节、重新导出 Word，还是 round-trip 校验。
+- 反解析后的工作范围从用户请求推断：资产盘点、继续写作、修订、补章节或导出；只有缺少会影响操作的信息时才补问。
 - 缺失资产：还需要哪些实验、图表、公式、文献或章节说明。
 - 真实性边界：是否允许模拟数据、示例图表、示例实验结果；不允许时必须只基于用户资产写作。
-- 模板来源：默认使用 Skill 附带的东南大学硕士论文格式模板，也可使用用户指定模板。
+- 学院、专业、学位类别、毕业届次、适用规范版本与官方模板来源；默认使用上海理工大学 2018 年规范工作骨架，正式封面与授权材料待学校提供。
+- 中英文题目、摘要、关键词、符号表、成果与致谢的材料和当前状态。
 
 ## Writing Modes
 
@@ -35,7 +36,7 @@ Use when the user is still doing experiments, writing code, collecting data, or 
 
 ### Mode C: 续写已有论文
 
-Use when the user has existing Word, Markdown, or partial chapters. Ask whether to reverse parse the Word first. If yes, parse the existing content, preserve usable parts, identify gaps, then continue chapter by chapter. Do not rewrite everything unless the user asks.
+Use when the user has existing Word, Markdown, or partial chapters. When the request includes extracting or reusing Word content, parse that content, preserve usable parts, identify gaps, then continue chapter by chapter. Do not rewrite everything unless the user asks.
 
 ### Mode D: 资产转写论文
 
@@ -47,7 +48,7 @@ Use when content is already mostly finished. Focus on Markdown cleanup, placehol
 
 ### Mode F: 已有 Word 资产盘点
 
-Use when the user wants to understand what an existing Word contains before deciding what to do. Run reverse parsing, then summarize reusable chapters, usable figures, usable tables, formulas, references, and gaps. Stop for user direction before rewriting or exporting.
+Use when the user wants to understand what an existing Word contains before deciding what to do. Run reverse parsing, then summarize reusable chapters, usable figures, usable tables, formulas, references, and gaps. 只有用户尚未授权的改写或导出才需要另行明确范围；盘点请求不自动扩展为重写。
 
 ### Mode G: Round-trip 校验
 
@@ -57,13 +58,15 @@ Use when the user wants to verify the Word/XML pipeline or a script change. Reve
 
 The default master's thesis structure is:
 
-1. 第1章 绪论：研究背景、意义、国内外研究现状、研究内容、创新点、论文结构。
-2. 第2章 相关理论与研究现状：核心概念、理论基础、主流方法、关键技术、评价指标。
-3. 第3章 研究方法与系统/模型设计：总体框架、关键模块、算法流程、公式推导、实现细节。
-4. 第4章 实验设计与结果分析：数据、环境、指标、对比实验、消融实验、可视化、结果讨论。
-5. 第5章 总结与展望：工作总结、不足、未来方向。
+1. 第一章 引言：研究背景、意义、国内外研究现状、研究内容、创新点、论文结构。
+2. 第二章 相关理论与研究现状：核心概念、理论基础、主流方法、关键技术、评价指标。
+3. 第三章 研究方法与系统/模型设计：总体框架、关键模块、算法流程、公式推导、实现细节。
+4. 第四章 实验设计与结果分析：数据、环境、指标、对比实验、消融实验、可视化、结果讨论。
+5. 第五章 总结与展望：工作总结、不足、未来方向。
 
-Only change this framework after confirming with the user.
+该五章结构是可编辑的起点，不是校规。根据已有研究结构、专业特点和用户目标增减章节，无需为常规结构选择重复请求批准。Word 章序采用中文数字（第一章、第二章…），节序采用阿拉伯数字（1.1、1.1.1）。
+
+前置与后置内容按 `usst_requirements.md` 的完整顺序维护。摘要、英文关键词不能因“默认中文”而被省略。摘要根据研究事实完成后再写，不由脚本生成研究结论。
 
 ## Chapter Planning
 
@@ -115,17 +118,17 @@ Before drafting a chapter, create or update `03_chapters/chXX_plan.md` with:
 
 - Output only the current section's prose unless the user asks for headings.
 - Do not invent lower-level headings inside a confirmed section.
-- If a Markdown draft includes `# 第X章 标题`, treat it as file navigation only. The XML writer must not write that line into the Word body.
-- Do not rely on manual numbering in headings. Writeback strips prefixes such as `第5章`, `第五章`, `1.1`, and `2.3.1` unless `keepHeadingNumbers` is explicitly enabled.
+- If a Markdown draft includes `# 第X章 标题`, treat it as file navigation only. The XML writer must write that title once as the chapter heading, without duplicating it as a body paragraph.
+- 章标题 Markdown 可带导航序号；USST 写回会按实际章序重建“第五章　总结与展望”、`5.1` 等，屏蔽模板遗留自动编号，避免重复编号。
 - Preserve all placeholders exactly.
 - Do not hard-code figure/table/formula/reference numbers in prose.
 - Use `[[REF_FIG:...]]` and `[[REF_TBL:...]]` for figure/table references.
 - Use `[[FIG:...]]`, `[[TBL:...]]`, `[[EQ:...]]`, `[[SYM:...]]`, and `[[REF:n]]` for structured academic elements.
-- Avoid spaces between Chinese text and adjacent English terms or numbers. Keep spaces inside English phrases, for example `Mamba Context Block`.
+- 不机械删除术语、人名、编号或单位之间的必要空格。学校明确要求的标题编号与名称间一个汉字符、中文关键词间空格必须保留。
 
 ## Existing Word Reverse Parse
 
-Reverse parsing is optional. Use it only when the user wants to reuse or inspect existing Word content, not merely because a `.docx` path exists.
+仅在任务需要复用或盘点已有论文内容时反解析；如果用户已明确要求提取，直接执行，不再重复确认。原文件只读，输出到新建空目录，不删除已有项目。
 
 Recommended dialogue after reverse parsing:
 

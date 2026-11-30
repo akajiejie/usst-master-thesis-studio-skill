@@ -1,6 +1,6 @@
-# Figures Manifest
+# 图片清单
 
-Use filenames such as `图1-1.png` or `fig1-1_method_flow.png`. Figure captions and references should be controlled by placeholders, not hard-coded in prose.
+使用稳定描述或ID命名文件，如 `系统流程.png`。Word图号为“图 1.1”，由占位符生成；文件名不承担最终编号。图题在下，中文轴题、单位、分图名与正文一致，保持长宽比且不跨页。
 
-| ID | File | Caption | Related Chapter | Source | Status | Notes |
+| 图片ID | 文件 | 图题 | 章节 | 来源/授权 | 真实或演示 | 可用状态 |
 | --- | --- | --- | --- | --- | --- | --- |

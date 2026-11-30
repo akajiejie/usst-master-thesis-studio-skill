@@ -10,6 +10,8 @@ from typing import Any
 
 from lxml import etree
 
+from usst_profile import RULES, default_settings, format_element, apply_document_profile, write_back_matter
+
 PKG_NS = "http://schemas.microsoft.com/office/2006/xmlPackage"
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -170,7 +172,35 @@ def omml_text(node: etree._Element) -> str:
     return strip_extracted_equation_number("".join(t.text or "" for t in node.findall(".//m:t", namespaces=NS)))
 
 
+def paragraph_with_reference_tags(paragraph: etree._Element) -> etree._Element:
+    p = deepcopy(paragraph)
+    stack = []
+    for run in p.findall("w:r", namespaces=NS):
+        field = run.find("w:fldChar", namespaces=NS)
+        kind = get_attr(field, W_NS, "fldCharType")
+        if kind == "begin":
+            stack.append({"instruction": "", "texts": []})
+        for instruction in run.findall("w:instrText", namespaces=NS):
+            if stack:
+                stack[-1]["instruction"] += instruction.text or ""
+        if stack:
+            stack[-1]["texts"].extend(run.findall("w:t", namespaces=NS))
+        if kind == "end" and stack:
+            entry = stack.pop()
+            if re.search(r"\bREF\s+_Ref", entry["instruction"], re.I):
+                text = "".join(n.text or "" for n in entry["texts"])
+                match = re.fullmatch(r"\s*\[(\d+)\]\s*", text)
+                if match and entry["texts"]:
+                    entry["texts"][0].text = f"[[REF:{match.group(1)}]]"
+                    for node in entry["texts"][1:]:
+                        node.text = ""
+    return p
+
+
 def paragraph_markdown_with_math(p: etree._Element) -> str:
+    if p.find(".//w:tab", namespaces=NS) is not None and re.search(r"[（(][A-Z0-9]+[.-]\d+[）)]\s*$", para_text(p)):
+        return f"[[EQ:{omml_text(p)}]]"
+    p = paragraph_with_reference_tags(p)
     parts: list[str] = []
     for child in p:
         child_name = etree.QName(child).localname
@@ -226,7 +256,9 @@ def is_front_matter_title(text: str) -> bool:
 def is_back_matter_title(text: str) -> bool:
     t = normalize_for_match(text)
     return (
-        t in {"致谢", "参考文献", "作者简介", "附录"}
+        t in {"致谢", "参考文献", "作者简介", "附录", "符号表"}
+        or t.startswith("附录")
+        or t.startswith("在读期间公开发表")
         or re.match(r"^攻读.*期间.*发表", t) is not None
     )
 
@@ -324,20 +356,8 @@ def set_paragraph_alignment(p: etree._Element, value: str) -> None:
 
 
 def cleanup_spacing(text: str) -> str:
-    if not text:
-        return ""
-    parts = re.split(r"(\[\[[\s\S]*?\]\])", text)
-    cleaned: list[str] = []
-    for part in parts:
-        if part.startswith("[[") and part.endswith("]]"):
-            cleaned.append(part)
-            continue
-        part = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[A-Za-z0-9])", "", part)
-        part = re.sub(r"(?<=[A-Za-z0-9])\s+(?=[\u4e00-\u9fff])", "", part)
-        part = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[（(])", "", part)
-        part = re.sub(r"(?<=[）)])\s+(?=[\u4e00-\u9fff])", "", part)
-        cleaned.append(part)
-    return "".join(cleaned)
+    # Preserve meaningful spaces in titles, units, author names and keywords.
+    return text or ""
 
 
 def placeholder_id(raw: str) -> str:
@@ -357,10 +377,10 @@ def resolve_visual_ref(keyword: str, mapping: dict[str, int], prefix: str, chapt
     if not kw:
         return f"{prefix}[?]"
     if kw in mapping:
-        return f"{prefix}{chapter_index}-{mapping[kw]}"
+        return f"{prefix} {chapter_index}.{mapping[kw]}"
     for key, idx in mapping.items():
         if key and (key in kw or kw in key):
-            return f"{prefix}{chapter_index}-{idx}"
+            return f"{prefix} {chapter_index}.{idx}"
     return f"{prefix}[未匹配:{kw}]"
 
 
@@ -368,18 +388,25 @@ def render_visual_references_for_chapter(chapter: dict[str, Any], chapter_index:
     nodes = [chapter] + flatten_chapters(chapter.get("subsections") or [])
     fig_map: dict[str, int] = {}
     tbl_map: dict[str, int] = {}
+    fig_index = tbl_index = 0
     for node in nodes:
         content = node.get("content") or ""
         for match in re.finditer(r"\[\[FIG:(.*?)\]\]", content, flags=re.S):
             raw = match.group(1)
+            fig_index += 1
             for key in {placeholder_id(raw), placeholder_display_text(raw)}:
-                if key and key not in fig_map:
-                    fig_map[key] = len(fig_map) + 1
+                if key:
+                    if key in fig_map:
+                        raise ValueError(f"重复图片ID/图题：{key}")
+                    fig_map[key] = fig_index
         for match in re.finditer(r"\[\[TBL:(.*?)\]\]", content, flags=re.S):
             raw = match.group(1)
+            tbl_index += 1
             for key in {placeholder_id(raw), placeholder_display_text(raw)}:
-                if key and key not in tbl_map:
-                    tbl_map[key] = len(tbl_map) + 1
+                if key:
+                    if key in tbl_map:
+                        raise ValueError(f"重复表格ID/表题：{key}")
+                    tbl_map[key] = tbl_index
 
     for node in nodes:
         content = node.get("content") or ""
@@ -469,49 +496,7 @@ def clone_para_with_text(proto: etree._Element, text: str) -> etree._Element:
 
 
 def table_rows_for_desc(desc: str) -> list[list[str]]:
-    if "评价指标" in desc or "指标说明" in desc:
-        return [
-            ["指标", "含义", "用途"],
-            ["Dice", "预测掩膜与真实掩膜的重叠程度", "主体精度评价"],
-            ["IoU", "交集与并集之比", "区域重叠评价"],
-            ["Sensitivity", "真实肿瘤区域被正确检出的比例", "小病灶检出评价"],
-            ["HD95", "预测边界与真实边界的95% Hausdorff距离", "边界误差评价"],
-        ]
-    if "训练参数" in desc:
-        return [
-            ["参数", "设置"],
-            ["输入尺寸", "256 x 256"],
-            ["Batch size", "8"],
-            ["训练轮数", "120"],
-            ["优化器", "AdamW"],
-            ["初始学习率", "0.0003"],
-            ["损失函数", "Dice Loss + BCE Loss"],
-        ]
-    if "环境配置" in desc:
-        return [
-            ["项目", "配置"],
-            ["操作系统", "Ubuntu 20.04"],
-            ["Python", "3.10"],
-            ["PyTorch", "2.1"],
-            ["CUDA", "11.8"],
-            ["GPU", "RTX 3060 12GB"],
-        ]
-    if "性能对比" in desc or "模型性能" in desc:
-        return [
-            ["模型", "Dice/%", "IoU/%", "Sensitivity/%", "HD95"],
-            ["U-Net", "86.4", "76.1", "84.7", "9.8"],
-            ["Attention U-Net", "88.1", "78.9", "86.5", "8.6"],
-            ["Att-TumorNet", "90.3", "82.4", "89.2", "6.9"],
-        ]
-    if "消融" in desc:
-        return [
-            ["设置", "Dice/%", "说明"],
-            ["Baseline", "86.4", "U-Net主干"],
-            ["+ Channel Attention", "87.6", "增强通道特征选择"],
-            ["+ Spatial Attention", "88.2", "增强区域定位"],
-            ["+ Dual Attention", "90.3", "通道与空间联合建模"],
-        ]
-    return [["项目", "内容"], [desc or "表格", "待补充"]]
+    return [["项目", "内容"], [desc or "表格", "待补充：需提供真实数据"]]
 
 
 def table_style_id_from_template(template_table: etree._Element | None) -> str | None:
@@ -573,14 +558,18 @@ def create_simple_table(
     grid = etree.SubElement(tbl, qn(W_NS, "tblGrid"))
     for _ in range(col_count):
         col = etree.SubElement(grid, qn(W_NS, "gridCol"))
-        col.set(qn(W_NS, "w"), str(max(1500, 9000 // col_count)))
+        col.set(qn(W_NS, "w"), str(RULES["page"]["textWidth"] // col_count))
     for row_index, row in enumerate(rows):
         tr = etree.SubElement(tbl, qn(W_NS, "tr"))
+        tr_pr = etree.SubElement(tr, qn(W_NS, "trPr"))
+        etree.SubElement(tr_pr, qn(W_NS, "cantSplit"))
+        if row_index == 0:
+            etree.SubElement(tr_pr, qn(W_NS, "tblHeader"))
         for value in row + [""] * (col_count - len(row)):
             tc = etree.SubElement(tr, qn(W_NS, "tc"))
             tc_pr = etree.SubElement(tc, qn(W_NS, "tcPr"))
             tc_w = etree.SubElement(tc_pr, qn(W_NS, "tcW"))
-            tc_w.set(qn(W_NS, "w"), str(max(1500, 9000 // col_count)))
+            tc_w.set(qn(W_NS, "w"), str(RULES["page"]["textWidth"] // col_count))
             tc_w.set(qn(W_NS, "type"), "dxa")
             set_table_cell_vertical_alignment(tc_pr)
             if row_index == 0:
@@ -872,27 +861,7 @@ def find_prototypes(body: etree._Element, heading_styles: dict[int, str]) -> Pro
 
 
 def apply_style_overrides(node: etree._Element, config: dict[str, Any] | None) -> None:
-    if not config:
-        return
-    for run in node.findall(".//w:r", namespaces=NS):
-        r_pr = get_child(run, W_NS, "rPr")
-        if r_pr is None:
-            r_pr = etree.Element(qn(W_NS, "rPr"))
-            run.insert(0, r_pr)
-        fonts = get_child(r_pr, W_NS, "rFonts")
-        if fonts is None:
-            fonts = etree.SubElement(r_pr, qn(W_NS, "rFonts"))
-        fonts.set(qn(W_NS, "ascii"), config.get("fontFamilyAscii", "Times New Roman"))
-        fonts.set(qn(W_NS, "hAnsi"), config.get("fontFamilyAscii", "Times New Roman"))
-        fonts.set(qn(W_NS, "eastAsia"), config.get("fontFamilyCI", "SimSun"))
-        fonts.set(qn(W_NS, "hint"), "eastAsia")
-        for old in list(r_pr.findall("w:sz", namespaces=NS)) + list(r_pr.findall("w:szCs", namespaces=NS)):
-            r_pr.remove(old)
-        size = str(config.get("fontSize", "21"))
-        sz = etree.SubElement(r_pr, qn(W_NS, "sz"))
-        sz.set(qn(W_NS, "val"), size)
-        sz_cs = etree.SubElement(r_pr, qn(W_NS, "szCs"))
-        sz_cs.set(qn(W_NS, "val"), size)
+    format_element(node, config)
 
 
 def strip_inline_markdown(text: str) -> str:
@@ -1040,11 +1009,11 @@ def create_content_nodes(
             set_paragraph_alignment(p_cap, "center")
             p_cap.append(create_bookmark(bm_name, bm_id, True))
             p_cap.append(clean_run(sample_run, "图 "))
-            p_cap.append(clean_run(sample_run, f"{chapter_index}-"))
-            for run in create_field_runs(sample_run, r"SEQ Figure \* ARABIC \s 1", str(counters["fig"])):
+            p_cap.append(clean_run(sample_run, f"{chapter_index}."))
+            for run in create_field_runs(sample_run, r"SEQ Figure \* ARABIC" + (r" \r 1" if counters["fig"] == 1 else ""), str(counters["fig"])):
                 p_cap.append(run)
             p_cap.append(create_bookmark(bm_name, bm_id, False))
-            p_cap.append(clean_run(sample_run, "  " + desc))
+            p_cap.append(clean_run(sample_run, "　" + desc))
             apply_style_overrides(p_cap, (style_settings or {}).get("caption"))
             nodes.append(p_cap)
             index += 1
@@ -1061,11 +1030,11 @@ def create_content_nodes(
             set_paragraph_alignment(p_cap, "center")
             p_cap.append(create_bookmark(bm_name, bm_id, True))
             p_cap.append(clean_run(sample_run, "表 "))
-            p_cap.append(clean_run(sample_run, f"{chapter_index}-"))
-            for run in create_field_runs(sample_run, r"SEQ Table \* ARABIC \s 1", str(counters["tbl"])):
+            p_cap.append(clean_run(sample_run, f"{chapter_index}."))
+            for run in create_field_runs(sample_run, r"SEQ Table \* ARABIC" + (r" \r 1" if counters["tbl"] == 1 else ""), str(counters["tbl"])):
                 p_cap.append(run)
             p_cap.append(create_bookmark(bm_name, bm_id, False))
-            p_cap.append(clean_run(sample_run, "  " + desc))
+            p_cap.append(clean_run(sample_run, "　" + desc))
             apply_style_overrides(p_cap, (style_settings or {}).get("caption"))
             nodes.append(p_cap)
             next_rows = markdown_table_rows(chunks[index + 1]) if index + 1 < len(chunks) else []
@@ -1086,9 +1055,23 @@ def create_content_nodes(
             eq_text = re.sub(r"\]\]$", "", eq_text).strip()
             sep = (style_settings or {}).get("equationSeparator", ".")
             p_eq = empty_para_except_ppr(deepcopy(base_proto))
-            o_math_para = etree.SubElement(p_eq, qn(M_NS, "oMathPara"))
-            o_math = etree.SubElement(o_math_para, qn(M_NS, "oMath"))
-            append_math_children(o_math, f"{eq_text}#({chapter_index}{sep}{counters['eq']})")
+            if isinstance(chapter_index, str):
+                sep = (style_settings or {}).get("appendixEquationSeparator", "-")
+            p_pr = get_child(p_eq, W_NS, "pPr")
+            if p_pr is None:
+                p_pr = etree.SubElement(p_eq, qn(W_NS, "pPr"))
+            tabs = etree.SubElement(p_pr, qn(W_NS, "tabs"))
+            for align, pos in (("center", RULES["page"]["textWidth"] // 2), ("right", RULES["page"]["textWidth"])):
+                tab = etree.SubElement(tabs, qn(W_NS, "tab"))
+                tab.set(qn(W_NS, "val"), align)
+                tab.set(qn(W_NS, "pos"), str(pos))
+            tab_run = etree.SubElement(p_eq, qn(W_NS, "r"))
+            etree.SubElement(tab_run, qn(W_NS, "tab"))
+            o_math = etree.SubElement(p_eq, qn(M_NS, "oMath"))
+            append_math_children(o_math, eq_text)
+            tab_run = etree.SubElement(p_eq, qn(W_NS, "r"))
+            etree.SubElement(tab_run, qn(W_NS, "tab"))
+            p_eq.append(clean_run(sample_run, f"（{chapter_index}{sep}{counters['eq']}）"))
             nodes.append(p_eq)
             index += 1
             continue
@@ -1139,6 +1122,12 @@ def extract_chapters_from_root(root: etree._Element) -> dict[str, Any]:
         local = etree.QName(node).localname
         text = para_text(node).strip() if local == "p" else ""
         style_id = extract_style_id(node) if local == "p" else None
+        if local == "p" and is_front_matter_title(text):
+            current_l1 = current_l2 = current_l3 = None
+            idx += 1
+            continue
+        if local == "p" and is_back_matter_title(text):
+            break
         if style_id == heading_styles.get(1) and text:
             index += 1
             current_l1 = {"id": f"ch_{index}", "title": text, "level": 1, "content": "", "subsections": []}
@@ -1192,7 +1181,7 @@ def extract_chapters_from_root(root: etree._Element) -> dict[str, Any]:
                 if text and len(preview) < 2000:
                     preview += text + " "
             elif text:
-                active["content"] += text + "\n\n"
+                active["content"] += para_text(paragraph_with_reference_tags(node)) + "\n\n"
                 if len(preview) < 2000:
                     preview += text + " "
             idx += 1
@@ -1218,6 +1207,10 @@ def classify_block(node: etree._Element, heading_styles: dict[int, str]) -> tupl
         return "other", 0
     text = para_text(node).strip()
     style_id = extract_style_id(node)
+    if is_front_matter_title(text):
+        return "front_title", 1
+    if is_back_matter_title(text):
+        return "back_title", 1
     if style_id == heading_styles.get(1):
         return "heading", 1
     if style_id == heading_styles.get(2):
@@ -1404,11 +1397,12 @@ def update_headers_and_footers(
                     text,
                     flags=re.I,
                 )
-        update_styleref_cached_text(xml_root, target_style, chapter_cache_text)
+        if header.get("oddPage") == "chapterTitle":
+            update_styleref_cached_text(xml_root, target_style, chapter_cache_text)
         even_text = header.get("evenPageText")
         if even_text:
             for t in xml_root.findall(".//w:t", namespaces=NS):
-                if t.text and ("硕士学位论文" in t.text or "东南大学硕士学位论文" in t.text):
+                if t.text and ("硕士学位论文" in t.text or "上海理工大学硕士学位论文" in t.text):
                     t.text = even_text
 
 
@@ -1421,28 +1415,8 @@ def flatten_chapters(chapters: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def render_markdown_references(chapters: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    refs: list[dict[str, Any]] = []
-    seen: dict[str, int] = {}
-    next_id = 1
-    for ch in flatten_chapters(chapters):
-        content = ch.get("content") or ""
-
-        def replace(match: re.Match[str]) -> str:
-            nonlocal next_id
-            inner = match.group(1).strip()
-            if inner.isdigit():
-                return f"[[REF:{inner}]]"
-            desc = inner.replace("KEYWORD_PLACEHOLDER:", "").strip()
-            if not desc:
-                return match.group(0)
-            if desc not in seen:
-                seen[desc] = next_id
-                refs.append({"id": next_id, "description": desc, "placeholder": match.group(0)})
-                next_id += 1
-            return f"[[REF:{seen[desc]}]]"
-
-        ch["content"] = re.sub(r"\[\[REF:(.*?)\]\]", replace, content)
-    return refs
+    # Keyword placeholders remain unresolved, never become fictitious bibliography entries.
+    return []
 
 
 def set_plain_paragraph_text(p: etree._Element, text: str, proto: etree._Element | None = None) -> None:
@@ -1452,21 +1426,7 @@ def set_plain_paragraph_text(p: etree._Element, text: str, proto: etree._Element
 
 
 def default_abstract_text(thesis: dict[str, Any], english: bool = False) -> str:
-    title = thesis.get("title") or "the thesis topic"
-    if english:
-        return (
-            f"This thesis studies {title}. It reviews related work, builds a deep learning baseline, "
-            "introduces an attention-enhanced module for key-region feature selection, and evaluates "
-            "the method through comparative experiments, ablation analysis, visualization, formulas, "
-            "figures, tables, and references. Keywords: deep learning; tumor segmentation; attention "
-            "mechanism; medical image; U-Net."
-        )
-    return (
-        f"本文围绕《{title}》展开研究，梳理相关理论与研究现状，构建深度学习分割模型，"
-        "并引入注意力增强模块以提升模型对关键区域和边界细节的表达能力。论文通过指标对比、"
-        "消融实验和可视化分析验证方法有效性，同步给出公式、图、表、参考文献和正文引用。"
-        "关键词：深度学习；肿瘤分割；注意力机制；医学图像；U-Net。"
-    )
+    return "Pending: English abstract based on verified research." if english else "待补充：依据真实研究撰写中文摘要。"
 
 
 def cleanup_front_matter(
@@ -1491,6 +1451,10 @@ def cleanup_front_matter(
         title_text = normalize_for_match(para_text(title_node)).lower()
         if title_text not in {"摘要", "abstract"}:
             continue
+        english = title_text == "abstract"
+        supplied = thesis.get("abstractEn" if english else "abstractZh")
+        if not supplied:
+            continue
         start = body.index(title_node) + 1
         end = start
         while end < len(body) and not is_stop(body[end]):
@@ -1509,8 +1473,14 @@ def cleanup_front_matter(
             or default_abstract_text(thesis, english=False)
         )
         proto = first_present(protos.normal, title_node)
-        p = clone_para_with_text(proto, abstract)
-        body.insert(body.index(title_node) + 1, p)
+        position = body.index(title_node) + 1
+        for paragraph in re.split(r"\n\s*\n", abstract):
+            p = clone_para_with_text(proto, paragraph.strip())
+            body.insert(position, p)
+            position += 1
+        keywords = thesis.get("keywordsEn" if english else "keywordsZh") or []
+        line = ("Key Words: " + ", ".join(keywords)) if english else ("关键词：" + " ".join(keywords))
+        body.insert(position, clone_para_with_text(proto, line))
 
 
 def replace_body_content_with_chapters(
@@ -1524,12 +1494,7 @@ def replace_body_content_with_chapters(
     heading_styles = build_heading_styles(styles_root)
     h1_style_name = style_name_by_id(styles_root, heading_styles.get(1, "Heading1"))
     chapters_for_headers = thesis.get("chapters") or []
-    update_headers_and_footers(
-        root,
-        h1_style_name,
-        style_settings,
-        chapter_cache_text=chapter_header_cache_text(chapters_for_headers),
-    )
+    # Static section headers are preserved; per-body STYLEREF caches are updated below.
     protos = find_prototypes(body, heading_styles)
     if protos.normal is None and protos.h1 is None:
         raise ValueError("Could not find any paragraph prototype in Word body")
@@ -1554,11 +1519,17 @@ def replace_body_content_with_chapters(
             if etree.QName(node).localname == "p" and is_back_matter_title(para_text(node)):
                 end = i
                 break
-            if is_section_break_node(node):
+            if etree.QName(node).localname == "sectPr":
                 end = i
                 break
         if end == -1:
             end = len(children)
+        internal_breaks = [n for n in children[start:end] if is_section_break_node(n)]
+        if len(internal_breaks) > 1 or any(n is not children[end-1] for n in internal_breaks):
+            raise ValueError("自定义模板的正文含内部多分节；请先核对并合并正文分节，或改用USST工作骨架。原始模板未修改。")
+        # Preserve the final body section boundary immediately before back matter.
+        if internal_breaks:
+            end -= 1
         for node in children[start:end]:
             body.remove(node)
         anchor = children[end] if end < len(children) and children[end].getparent() is body else get_child(body, W_NS, "sectPr")
@@ -1577,6 +1548,7 @@ def replace_body_content_with_chapters(
 
     l1_index = 0
     counters = {"fig": 0, "tbl": 0, "eq": 0}
+    section_indexes = {2: 0, 3: 0}
 
     def insert_before_anchor(node: etree._Element) -> None:
         if anchor is not None and anchor.getparent() is body:
@@ -1602,8 +1574,27 @@ def replace_body_content_with_chapters(
         else:
             proto = first_present(protos.normal, protos.h1)
             text = title
+        if (style_settings or {}).get("explicitHeadingNumbers"):
+            clean_title = strip_heading_numbering(title)
+            if level == 1:
+                section_indexes[2] = section_indexes[3] = 0
+                text = f"第{chinese_chapter_number(l1_index)}章　{clean_title}"
+            elif level == 2:
+                section_indexes[2] += 1
+                section_indexes[3] = 0
+                text = f"{l1_index}.{section_indexes[2]}　{clean_title}"
+            elif level == 3:
+                section_indexes[3] += 1
+                text = f"{l1_index}.{section_indexes[2] or 1}.{section_indexes[3]}　{clean_title}"
         if proto is not None:
             p_title = clone_para_with_text(proto, text)
+            if (style_settings or {}).get("explicitHeadingNumbers"):
+                p_pr = get_child(p_title, W_NS, "pPr")
+                if p_pr is None:
+                    p_pr = etree.SubElement(p_title, qn(W_NS, "pPr"))
+                remove_paragraph_numbering(p_title)
+                num_pr = etree.SubElement(p_pr, qn(W_NS, "numPr"))
+                etree.SubElement(num_pr, qn(W_NS, "numId")).set(qn(W_NS, "val"), "0")
             style_key = {1: "heading1", 2: "heading2", 3: "heading3"}.get(level)
             if style_key:
                 apply_style_overrides(p_title, (style_settings or {}).get(style_key))
@@ -1626,7 +1617,12 @@ def write_references(
     references: list[dict[str, Any]],
     style_settings: dict[str, Any] | None = None,
 ) -> None:
-    if not references or protos.ref_entry is None:
+    if not references:
+        # Preserve unmanaged source bibliographies; checker flags them for manual review.
+        return
+    if protos.ref_entry is None:
+        protos.ref_entry = protos.normal
+    if protos.ref_entry is None:
         return
     ref_header = None
     for node in body:
@@ -1704,17 +1700,20 @@ def load_state(project_dir: str | Path) -> dict[str, Any]:
             "chapters": parsed.get("chapters") or default_outline(),
         },
         "references": [],
-        "styleSettings": {},
+        "institution": "上海理工大学",
+        "degree": "硕士",
+        "formatProfile": "usst-master-2018",
+        "styleSettings": default_settings(),
     }
 
 
 def default_outline() -> list[dict[str, Any]]:
     return [
-        {"id": "ch_1", "title": "第1章 绪论", "level": 1, "content": "", "subsections": []},
-        {"id": "ch_2", "title": "第2章 相关理论与研究现状", "level": 1, "content": "", "subsections": []},
-        {"id": "ch_3", "title": "第3章 研究方法与系统设计", "level": 1, "content": "", "subsections": []},
-        {"id": "ch_4", "title": "第4章 实验设计与结果分析", "level": 1, "content": "", "subsections": []},
-        {"id": "ch_5", "title": "第5章 总结与展望", "level": 1, "content": "", "subsections": []},
+        {"id": "ch_1", "title": "第一章 引言", "level": 1, "content": "", "subsections": []},
+        {"id": "ch_2", "title": "第二章 相关理论与研究现状", "level": 1, "content": "", "subsections": []},
+        {"id": "ch_3", "title": "第三章 研究方法与系统设计", "level": 1, "content": "", "subsections": []},
+        {"id": "ch_4", "title": "第四章 实验设计与结果分析", "level": 1, "content": "", "subsections": []},
+        {"id": "ch_5", "title": "第五章 总结与展望", "level": 1, "content": "", "subsections": []},
     ]
 
 
@@ -1732,7 +1731,11 @@ def apply_state_to_xml(
     state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     project = Path(project_dir)
-    state = state or load_state(project)
+    state = deepcopy(state or load_state(project))
+    from usst_profile import prepare_numeric_references
+    if state.get("citationSystem", "numeric") != "numeric":
+        raise ValueError("著者出版年制需人工写回与复核，当前自动写回仅支持顺序编码制。")
+    prepare_numeric_references(state)
     tree = read_xml_tree(template_xml)
     root = require_flat_opc_root(tree)
     replace_body_content_with_chapters(
@@ -1741,6 +1744,41 @@ def apply_state_to_xml(
         references=state.get("references") or [],
         style_settings=state.get("styleSettings") or {},
     )
+    body = get_body(root)
+    protos = find_prototypes(body, build_heading_styles(get_styles_root(root)))
+    write_back_matter(root, project, protos, state.get("styleSettings") or default_settings())
+    apply_document_profile(root, state.get("styleSettings"))
+    # Update only headers bound to body sections; keep front/back section caches.
+    hstyles = build_heading_styles(get_styles_root(root))
+    hname = style_name_by_id(get_styles_root(root), hstyles[1])
+    area, header_rid = "front", None
+    body_header_rids = set()
+    for node in body:
+        if node.tag == qn(W_NS, "p"):
+            title = para_text(node)
+            if is_back_matter_title(title):
+                area = "back"
+            elif is_front_matter_title(title):
+                area = "front"
+            elif extract_style_id(node) == hstyles[1]:
+                area = "body"
+        section = section_properties(node)
+        if section is not None:
+            for ref in section.findall("w:headerReference", namespaces=NS):
+                if get_attr(ref, W_NS, "type") == "default":
+                    header_rid = get_attr(ref, R_NS, "id")
+            if area == "body" and header_rid:
+                body_header_rids.add(header_rid)
+    relationships = doc_relationships(root)
+    header_names = {"/word/" + relationships[rid].lstrip("/") for rid in body_header_rids if rid in relationships}
+    for part in root.findall("pkg:part", namespaces=NS):
+        if part.get(qn(PKG_NS, "name"), "") in header_names:
+            xml = get_part_xml_root(part)
+            if xml is not None:
+                for instr in xml.findall(".//w:instrText", namespaces=NS):
+                    if "STYLEREF" in (instr.text or ""):
+                        instr.text = f' STYLEREF "{hname}" '
+                update_styleref_cached_text(xml, hname, chapter_header_cache_text(state["thesis"]["chapters"]))
     out_path = Path(output_xml)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     write_xml_tree(tree, out_path)

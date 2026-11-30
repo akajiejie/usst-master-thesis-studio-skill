@@ -26,6 +26,8 @@ from word_xml_core import (
     normalize_title,
     para_text,
     table_to_markdown,
+    is_front_matter_title,
+    is_back_matter_title,
 )
 
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -164,6 +166,11 @@ def extract_assets_from_docx(docx: Path, project: Path) -> dict[str, Any]:
             if kind == "p":
                 text = normalize_title(para_text(node))
                 style_id = extract_style_id(node)
+                if is_back_matter_title(text):
+                    break
+                if is_front_matter_title(text):
+                    current_chapter = None
+                    continue
                 if style_id == heading_styles.get(1) and text:
                     chapter_index += 1
                     current_chapter = {
@@ -179,12 +186,12 @@ def extract_assets_from_docx(docx: Path, project: Path) -> dict[str, Any]:
                 continue
 
             if kind == "p" and has_image_like(node):
-                    rel_ids = image_rel_ids(node)
-                    desc = adjacent_caption(nodes, idx, "figure") or f"图{current_chapter['index']}-{chapter_fig_count + 1}"
-                    for rel_id in rel_ids:
-                        target = rels.get(rel_id, "")
-                        media_name = safe_rel_path(target)
-                        zip_name = doc_rel_target_to_zip_name(target) if target else ""
+                rel_ids = image_rel_ids(node)
+                desc = adjacent_caption(nodes, idx, "figure") or f"图{current_chapter['index']}.{chapter_fig_count + 1}"
+                for rel_id in rel_ids:
+                    target = rels.get(rel_id, "")
+                    media_name = safe_rel_path(target)
+                    zip_name = doc_rel_target_to_zip_name(target) if target else ""
                     usable = bool(media_name and zip_name in zf.namelist())
                     chapter_fig_count += 1
                     out_name = f"fig_ch{current_chapter['index']:02d}_{chapter_fig_count:02d}{extension_from_target(media_name)}"
@@ -208,7 +215,7 @@ def extract_assets_from_docx(docx: Path, project: Path) -> dict[str, Any]:
             elif kind == "tbl":
                 rows = table_rows(node)
                 chapter_tbl_count += 1
-                desc = adjacent_caption(nodes, idx, "table") or f"表{current_chapter['index']}-{chapter_tbl_count}"
+                desc = adjacent_caption(nodes, idx, "table") or f"表{current_chapter['index']}.{chapter_tbl_count}"
                 tbl_id = f"tbl_ch{current_chapter['index']:02d}_{chapter_tbl_count:02d}"
                 md_path = project / "05_tables" / f"{tbl_id}.md"
                 csv_path = project / "05_tables" / f"{tbl_id}.csv"
@@ -319,14 +326,35 @@ Generated at: {datetime.now().isoformat()}
     (project / "00_project" / "reverse_parse_report.md").write_text(report, encoding="utf-8")
 
 
+def extract_reference_state(docx, project):
+    from word_xml_core import load_state, write_state, strip_ref_prefix
+    with zipfile.ZipFile(docx) as z:
+        document = read_xml(z, "word/document.xml")
+    body = document.find("w:body", NS)
+    refs, active = [], False
+    for p in body.findall("w:p", NS):
+        text = para_text(p).strip()
+        if re.sub(r"\s+", "", text) == "参考文献":
+            active = True
+            continue
+        if active and is_back_matter_title(text):
+            break
+        if active and text and "待补" not in text:
+            refs.append({"id": len(refs) + 1, "description": strip_ref_prefix(text)})
+    state = load_state(project)
+    state["references"] = refs
+    write_state(project, state)
+
+
 def reverse_parse(project_dir: str | Path, docx_path: str | Path, force: bool = False) -> Path:
     project = Path(project_dir).resolve()
     docx = Path(docx_path).resolve()
-    if project.exists() and any(project.iterdir()) and force:
-        shutil.rmtree(project)
-    init_workspace(project, docx, force=force)
+    if project.exists() and any(project.iterdir()):
+        raise SystemExit("反解析请使用新的空目录；不会删除或覆盖已有论文项目。")
+    init_workspace(project, docx, force=False, import_content=True)
     title = infer_title_from_docx(docx)
     update_project_title(project, title)
+    extract_reference_state(docx, project)
     generate_planning_files(project)
     assets = extract_assets_from_docx(docx, project)
     write_asset_manifests(project, assets)
@@ -339,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Reverse parse a user's DOCX into a thesis workspace with chapter, figure, and table assets.")
     ap.add_argument("project_dir")
     ap.add_argument("--docx", required=True, help="Source Word .docx to reverse parse.")
-    ap.add_argument("--force", action="store_true", help="Delete and rebuild the target project directory if it exists.")
+    ap.add_argument("--force", action="store_true", help="兼容旧参数；仍不删除已有目录，非空目录将拒绝执行")
     args = ap.parse_args(argv)
     reverse_parse(args.project_dir, args.docx, args.force)
     return 0

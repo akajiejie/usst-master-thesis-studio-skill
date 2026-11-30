@@ -1,31 +1,23 @@
-# Thesis Master Index
+# 论文总索引
 
-This file is the visible control plane for the thesis outline. Update it after parsing a Word draft, confirming a new outline, or changing chapter status.
+## 当前工作
 
-## Writing Mode
+- 题目与研究方向：
+- 当前阶段/写作模式：
+- 下一项已授权工作：
+- 规范/官方模板待核对项：
 
-- Current mode:
-- User status:
-- Next action:
+## 可编辑章节大纲
 
-## Outline
+以下结构是写作起点，章数与研究内容匹配，不是学校固定要求。
 
-| Chapter | Title | Status | Main Assets | Notes |
-| --- | --- | --- | --- | --- |
-| Chapter 1 | Introduction |  | references |  |
-| Chapter 2 | Related Theory and Literature Review |  | references |  |
-| Chapter 3 | Method / Model / System Design |  | code, formulas, figures |  |
-| Chapter 4 | Experiments and Result Analysis |  | data, tables, figures |  |
-| Chapter 5 | Conclusion and Future Work |  | confirmed findings |  |
+<!-- generated-outline -->
 
-## Terminology
+## 前后置内容状态
 
-Record confirmed domain terms here. Do not invent unsupported academic terms during drafting.
+官方前置文件、中文摘要、英文摘要、关键词、目录、符号表、参考文献、可选附录、成果一览、致谢。
 
-| Term | Source | Preferred Chinese Expression | Notes |
+## 术语与开放问题
+
+| 术语或问题 | 材料依据 | 采用表达或处理方案 | 状态 |
 | --- | --- | --- | --- |
-
-## Open Questions
-
-| Question | Related Chapter | Status |
-| --- | --- | --- |

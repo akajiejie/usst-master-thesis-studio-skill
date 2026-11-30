@@ -21,7 +21,11 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"Missing working XML: {xml_path}")
     out_dir = project / "10_output"
     out_dir.mkdir(parents=True, exist_ok=True)
+    if Path(args.name).name != args.name or not args.name.lower().endswith(".docx") or "\\" in args.name:
+        raise SystemExit("--name 必须是单个.docx文件名，不能包含目录或绝对路径")
     out_docx = out_dir / args.name
+    if out_docx.exists():
+        raise SystemExit(f"输出已存在，请使用新的版本名：{out_docx}")
     if out_docx.name == "original_template.docx":
         raise SystemExit("Refusing to overwrite original_template.docx")
     flat_opc_xml_to_docx(xml_path, out_docx)

@@ -4,6 +4,9 @@ import argparse
 from pathlib import Path
 import re
 import shutil
+from copy import deepcopy
+import mimetypes
+import tempfile
 import zipfile
 
 from lxml import etree
@@ -121,28 +124,45 @@ def assign_figures_to_slots(slots: list[dict[str, object]], figures: list[Path])
         desc_key = normalize_key(str(slot.get("desc") or ""))
         if not desc_key:
             continue
-        matched: Path | None = None
-        for fig, fig_key in normalized_files:
-            if fig in used:
-                continue
-            if desc_key in fig_key or fig_key in desc_key:
-                matched = fig
-                break
+        matches = [fig for fig, fig_key in normalized_files if fig not in used and fig_key and desc_key in fig_key]
+        if len(matches) > 1:
+            raise ValueError(f"图片匹配不唯一：{slot.get('desc')}")
+        matched = matches[0] if matches else None
         if matched is not None:
             assignments.append((slot, matched))
             used.add(matched)
 
-    remaining_slots = [slot for slot in slots if all(slot is not assigned[0] for assigned in assignments)]
-    remaining_figures = [fig for fig in figures if fig not in used]
-    assignments.extend(zip(remaining_slots, remaining_figures))
+    if len(assignments) != len(slots):
+        missing = [str(slot.get("desc")) for slot in slots if all(slot is not a[0] for a in assignments)]
+        raise ValueError(f"无法唯一匹配图片占位：{missing}；请用图题命名图片，不按位置猜配")
     return assignments
 
 
+def image_extent(path):
+    if path.suffix.lower() == ".svg":
+        root = etree.parse(str(path)).getroot()
+        box = (root.get("viewBox") or "").split()
+        if len(box) == 4:
+            width, height = float(box[2]), float(box[3])
+        else:
+            width = float(re.sub(r"[^0-9.]", "", root.get("width", "0")) or "0")
+            height = float(re.sub(r"[^0-9.]", "", root.get("height", "0")) or "0")
+    else:
+        from docx.image.image import Image
+        im = Image.from_file(str(path))
+        width, height = im.px_width, im.px_height
+    if width <= 0 or height <= 0:
+        raise ValueError(f"无法读取图片长宽：{path}")
+    scale = min(5400000 / width, 6400000 / height)
+    return round(width * scale), round(height * scale)
+
+
 def embed_figures(input_docx: Path, output_docx: Path, figures: list[Path]) -> None:
-    work = output_docx.with_suffix(".embed_tmp")
-    if work.exists():
-        shutil.rmtree(work)
-    work.mkdir(parents=True)
+    if input_docx.resolve() == output_docx.resolve() or output_docx.exists():
+        raise ValueError("图片写回必须输出到新的文件，不覆盖输入或已有输出")
+    output_docx.parent.mkdir(parents=True, exist_ok=True)
+    scratch = tempfile.TemporaryDirectory(prefix="usst_embed_", dir=output_docx.parent)
+    work = Path(scratch.name)
     with zipfile.ZipFile(input_docx, "r") as zf:
         zf.extractall(work)
 
@@ -172,7 +192,20 @@ def embed_figures(input_docx: Path, output_docx: Path, figures: list[Path]) -> N
         rel.set("Target", f"media/{target_name}")
         para = slot["para"]
         parent = para.getparent()
-        parent.replace(para, drawing_para(rid, target_name))
+        cx, cy = image_extent(fig)
+        picture = drawing_para(rid, target_name, cx, cy)
+        old_props = para.find("w:pPr", NS)
+        if old_props is not None:
+            picture.remove(picture.find("w:pPr", NS))
+            picture.insert(0, deepcopy(old_props))
+        for props in picture.findall(".//wp:docPr", NS):
+            props.set("id", str(100000 + i))
+        parent.replace(para, picture)
+        extension = fig.suffix.lower().lstrip(".")
+        if not any(n.get("Extension") == extension for n in ct_tree.getroot()):
+            entry = etree.SubElement(ct_tree.getroot(), qn(CT_NS, "Default"))
+            entry.set("Extension", extension)
+            entry.set("ContentType", mimetypes.guess_type(fig.name)[0] or "application/octet-stream")
 
     doc_tree.write(str(doc_path), encoding="UTF-8", xml_declaration=True, standalone=True)
     rels_tree.write(str(rels_path), encoding="UTF-8", xml_declaration=True, standalone=True)
@@ -184,7 +217,7 @@ def embed_figures(input_docx: Path, output_docx: Path, figures: list[Path]) -> N
         for file in work.rglob("*"):
             if file.is_file():
                 zf.write(file, file.relative_to(work).as_posix())
-    shutil.rmtree(work)
+    scratch.cleanup()
     print(output_docx)
 
 

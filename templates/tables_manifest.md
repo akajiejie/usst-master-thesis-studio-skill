@@ -1,6 +1,6 @@
-# Tables Manifest
+# 表格清单
 
-Record tables, data sources, and whether values are real, estimated, or example/simulation. Generated Word tables use the thesis three-line table style.
+保存真实数据、来源与单位。表题在上，编号如“表 1.1”，建议三线表；缺数据保持待补。跨页表人工复核“续表”标题与最后一页的来源。
 
-| ID | File/Data | Caption | Related Chapter | Value Source | Status | Notes |
+| 表格ID | 数据文件或Markdown | 表题 | 章节 | 来源/单位 | 真实或演示 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |

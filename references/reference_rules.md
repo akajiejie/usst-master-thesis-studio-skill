@@ -1,59 +1,36 @@
-# Reference Rules
+# 上海理工大学参考文献规则
 
-Reference objects follow this shape:
+依据 2018 年规范 §2.2.8（PDF 第 9–11 页）。著录采用 GB/T 7714—2015；此处固定所附版本，不能静默替换为另一版本。
+
+## 数据与真实性
+
+`project_state.json` 的 `references` 保存 `{id, description, metadata}`；`id` 是唯一的正整数来源标识。示例结构：
 
 ```json
-{
-  "id": 1,
-  "description": "formatted citation text",
-  "placeholder": "[[REF:...]]",
-  "metadata": {
-    "title": "paper title",
-    "authors": ["Author A", "Author B"],
-    "journal": "journal or venue",
-    "year": "2024",
-    "volume": "1",
-    "issue": "2",
-    "pages": "1-10",
-    "doi": "10.xxxx/xxxxx",
-    "type": "journal-article"
-  }
-}
+{"id": 7, "description": "用户核验过的完整著录文字", "metadata": {"type": "journal-article", "title": "真实题名", "authors": ["真实作者"], "journal": "真实刊名", "year": "实际年份"}}
 ```
 
-## Formatting Styles
+已有完整著录可以直接保留。元数据缺失不得用猜测字段覆盖；脚本格式化不能代替真实性核验。第一章和相关研究优先基于 `08_refs/` 与用户笔记，围绕问题、方法、不足和本文切入点组织，不能虚构作者、期刊、DOI 或发表状态。
 
-The bundled `reference_tools.py` supports:
+## 著录制
 
-- `GB/T 7714`
-- `APA`
-- `IEEE`
-- `MLA`
+- **默认顺序编码制**：正文（含图表及其说明）按首次引用排序，方括号上标。重复引用使用同一编号。脚本将稳定来源 ID 映射到显示编号，书目仅保留实际引用文献；未引用条目仍留在项目 state 以免丢失来源。
+- **著者出版年制**：规范允许。需设置 `citationSystem` 为 `author-year` 并按该制度组织正文、书目和排序。目前自动 XML 写回会明确拒绝该模式，转为在用户指定 Word 中人工整理与核对，不能把数字引用冒充著者出版年制。用户选择该制时不得为了脚本方便擅自切换。
+- 两种制度不能混排，正文与书目一一对应。数字引用通过书签 REF 域引用；参考条目已有自动编号时不再手写 `[n]`。
+- `[[REF:KEYWORD_PLACEHOLDER: 关键词]]` 是待办，不能被分配成正常书目条目。缺少数字 ID 对应条目同样报告错误。
 
-Prefer structured metadata. If metadata is missing, preserve the original text and mark the entry as needing repair instead of dropping it.
+## 格式与类型
 
-## Reference-Driven Writing
+条目小四宋体，英文 Times New Roman，固定 16 pt，段前 3 pt、段后 0 pt；标点半角。默认悬挂缩进是工作骨架的排版约定，并非 PDF 的额外硬性规定。
 
-- Chapter 1 and Chapter 2 should be written from `08_refs/`, user notes, and confirmed domain materials whenever possible.
-- Do not fabricate real-looking citations, authors, journals, DOIs, years, or publication venues.
-- If a claim needs literature support but no source exists yet, use `[[REF:KEYWORD_PLACEHOLDER: keywords]]` and record the missing source in the project manifest.
-- Literature review should explain the research problem, mainstream methods, limitations, and the thesis entry point; avoid empty author-by-author listing.
-- Use established domain terminology from references and user materials. Do not invent academic terms that do not exist in the field.
+按类型使用 J（期刊）、M（专著）、C（论文集）、P（专利）、EB/OL（电子）、S（标准）、D（学位论文）、R（报告）。脚本支持这些常见类型的基础字段拼接；缺必要字段会标“需要修复”，人工核对复杂责任者、译者、版次、析出文献、日期及载体细节。网络版期刊、图书、论文集须补引用日期和获取路径；不能全部标为独立电子文献。
 
-## Word Writeback
+```bash
+python <skill_dir>/scripts/reference_tools.py format <refs.json> --style "GB/T 7714" --out <formatted.json>
+```
 
-- Prefer the template's automatic reference numbering. In `examples/Template.docx`, reference entries use paragraph numbering `[%1]` and hanging indentation `left=425` / `hanging=425`.
-- Do not prepend manual `[n]` text when the cloned reference paragraph already has `w:numPr`; otherwise Word can duplicate labels or lose the intended hanging indent.
-- Put a stable hidden bookmark such as `_Ref120001` in each reference paragraph and cite it with `REF _Ref120001 \r \h` so Word resolves the numbered paragraph label.
+输出需合并回 state 的 `references` 才会写入 Word。APA/IEEE/MLA 仅作为原工具的兼容功能，不能当作上海理工默认格式。不要在最终书目里按“期刊/图书”等分组；原文分组仅用于说明示例。
 
-## Optional Search
+## 检索
 
-Use academic search only when the user explicitly asks for retrieval or provides an API key. Supported sources mirror the source project:
-
-- OpenAlex
-- Crossref
-- Semantic Scholar
-- arXiv
-- Serper Scholar
-
-No network access is required for the local Word/XML workflow.
+用户要求查找或补充文献时可使用可用学术检索；仅发送检索所需关键词，不发送未公开论文全文。Crossref 命中只是候选，必须核对题名、作者、年份、DOI 和支持的论断。内置网络辅助仅提供 Crossref，不声称支持未实现的服务或需要不存在的 API 密钥。

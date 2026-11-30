@@ -12,6 +12,99 @@ def authors_join(authors: list[str]) -> str:
     return ", ".join(authors) if authors else "Unknown Author"
 
 
+def format_gb2015(meta: dict[str, Any]) -> str:
+    import re
+    marks = {"journal-article": "J", "article-journal": "J", "book": "M", "monograph": "M",
+             "proceedings-article": "C", "paper-conference": "C", "conference-paper": "C",
+             "patent": "P", "webpage": "EB/OL", "web-page": "EB/OL", "electronic": "EB/OL",
+             "standard": "S", "thesis": "D", "dissertation": "D", "report": "R"}
+    code = meta.get("typeCode") or marks.get(meta.get("type", ""))
+    repairs = []
+    if not code:
+        code = "?"
+        repairs.append("文献类型")
+    authors = meta.get("authors") or []
+    names = []
+    for name in authors[:3]:
+        if isinstance(name, dict):
+            name = ", ".join(filter(None, [name.get("family"), name.get("given")]))
+        if re.search(r"[\u4e00-\u9fff]", name):
+            names.append(name)
+        elif "," in name:
+            family, given = name.split(",", 1)
+            names.append(f"{family.strip().upper()} {''.join(x[0].upper() for x in given.split() if x)}".strip())
+        else:
+            parts = name.split()
+            names.append((parts[-1].upper() + " " + " ".join(x[0].upper() for x in parts[:-1])).strip() if parts else "")
+    if not names and code != "S":
+        repairs.append("作者")
+    author = ", ".join(names)
+    if len(authors) > 3:
+        author += ", 等" if any(re.search(r"[\u4e00-\u9fff]", x) for x in names) else ", et al"
+    title = meta.get("title") or "待补题名"
+    year = str(meta.get("year") or str(meta.get("publicationDate", ""))[:4])
+    if not year and code != "EB/OL":
+        repairs.append("年份")
+    venue = meta.get("journal") or meta.get("venue") or ""
+    publisher = meta.get("publisher") or meta.get("institution") or ""
+    place = meta.get("place") or meta.get("publisherPlace") or ""
+    suffix = ""
+    pages = str(meta.get("pages") or "")
+    online = bool(meta.get("url") or str(code).endswith("/OL"))
+    bare_code = str(code).split("/")[0]
+    if bare_code == "J":
+        if not venue:
+            repairs.append("刊名")
+        details = year + (f", {meta['volume']}" if meta.get("volume") else "")
+        if meta.get("issue"):
+            details += f"({meta['issue']})"
+        if pages:
+            details += f": {pages}"
+        else:
+            repairs.append("页码或文章编号")
+        suffix = f"{venue}, {details}"
+    elif bare_code == "C":
+        container = meta.get("containerTitle") or venue
+        if not container:
+            repairs.append("论文集名")
+        if not publisher:
+            repairs.append("出版者")
+        suffix = f"//{meta.get('editors', '') + '. ' if isinstance(meta.get('editors'), str) and meta.get('editors') else ''}{container}. {place}: {publisher}, {year}" + (f": {pages}" if pages else "")
+    elif bare_code in {"M", "D", "R", "S"}:
+        if bare_code != "S" and not publisher:
+            repairs.append("出版者或存放单位")
+        if bare_code != "S" and not place:
+            repairs.append("出版地或存放地")
+        publication = (f"{place}: " if place else "") + publisher
+        suffix = publication + (", " if publication and year else "") + year + (f": {pages}" if pages else "")
+        if bare_code == "S" and meta.get("standardNumber"):
+            title = f"{meta['standardNumber']}. {title}"
+        if bare_code == "M" and meta.get("edition"):
+            suffix = f"{meta['edition']}. " + suffix
+    elif bare_code == "P":
+        number = meta.get("patentNumber") or ""
+        if not number:
+            repairs.append("专利号")
+        title += (": " + str(meta.get("country") or "") + ", " + number).rstrip(", ")
+        suffix = str(meta.get("publicationDate") or year)
+    else:
+        suffix = year
+    if online:
+        access = meta.get("accessDate") or ""
+        url = meta.get("url") or ""
+        if not access:
+            repairs.append("引用日期")
+        if not url:
+            repairs.append("访问路径")
+        if not str(code).endswith("/OL"):
+            code += "/OL"
+        suffix += f"[{access}]. {url}"
+    text = (author + ". " if author else "") + f"{title}[{code}]. " + suffix.strip() + "."
+    if repairs:
+        text += " [需要修复: " + ", ".join(repairs) + "]"
+    return text
+
+
 def format_citation(meta: dict[str, Any], style: str) -> str:
     title = meta.get("title") or "Untitled"
     authors = meta.get("authors") or []
@@ -25,31 +118,8 @@ def format_citation(meta: dict[str, Any], style: str) -> str:
     first_author = authors[0] if authors else "Unknown"
     et_al = " et al." if len(authors) > 1 else ""
 
-    if style == "GB/T 7714":
-        gb_authors = []
-        for name in authors[:3]:
-            if "," in name:
-                gb_authors.append(name.upper())
-            else:
-                parts = name.split()
-                if len(parts) > 1:
-                    last = parts[-1].upper()
-                    rest = " ".join(p.upper() for p in parts[:-1])
-                    gb_authors.append(f"{last} {rest}".strip())
-                else:
-                    gb_authors.append(name.upper())
-        author_part = ", ".join(gb_authors) if gb_authors else "UNKNOWN AUTHOR"
-        if len(authors) > 3:
-            author_part += ", et al"
-        details = year
-        if volume:
-            details += f", {volume}"
-        if issue:
-            details += f"({issue})"
-        if pages:
-            details += f": {pages}"
-        type_mark = "[J]" if volume or issue or meta.get("type") == "journal-article" else "[C]"
-        return f"{author_part}. {title}{type_mark}. {journal}, {details}."
+    if style in {"GB/T 7714", "GB/T 7714-2015"}:
+        return format_gb2015(meta)
 
     if style == "APA":
         details = ""
@@ -101,8 +171,8 @@ def format_refs(refs: list[dict[str, Any]], style: str) -> list[dict[str, Any]]:
 
 
 def fetch_crossref(title: str) -> dict[str, Any] | None:
-    query = urlencode({"query.bibliographic": title, "rows": 1, "mailto": "thesis-skill@example.com"})
-    req = Request(f"https://api.crossref.org/works?{query}", headers={"User-Agent": "master-thesis-studio/1.0"})
+    query = urlencode({"query.bibliographic": title, "rows": 1})
+    req = Request(f"https://api.crossref.org/works?{query}", headers={"User-Agent": "usst-master-thesis/2.0"})
     with urlopen(req, timeout=60) as res:
         data = json.loads(res.read().decode("utf-8"))
     item = (data.get("message", {}).get("items") or [None])[0]
@@ -127,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
 
     fmt = sub.add_parser("format")
     fmt.add_argument("refs_json")
-    fmt.add_argument("--style", default="GB/T 7714", choices=["GB/T 7714", "APA", "IEEE", "MLA"])
+    fmt.add_argument("--style", default="GB/T 7714", choices=["GB/T 7714", "GB/T 7714-2015", "APA", "IEEE", "MLA"])
     fmt.add_argument("--out")
 
     enrich = sub.add_parser("crossref")

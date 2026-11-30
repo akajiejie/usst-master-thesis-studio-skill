@@ -65,21 +65,15 @@ def make_plan(chapter: dict[str, Any]) -> str:
 
 
 def make_draft(chapter: dict[str, Any]) -> str:
-    content = (chapter.get("content") or "").strip()
-    sections = []
-    for child in chapter.get("subsections") or []:
-        child_content = (child.get("content") or "").strip()
-        sections.append(
-            f"## {child.get('title', '未命名小节')}\n<!-- section_id: {child.get('id', '')} -->\n\n{child_content}\n"
-        )
-    body = "\n".join(sections).strip() or content or "在此撰写本章已确认内容。"
-    return f"""# {chapter.get('title', '未命名章节')}
-<!-- chapter_id: {chapter.get('id', '')} -->
-
-## Draft
-
-{body}
-"""
+    def render(node, level):
+        marker = "chapter_id" if level == 1 else "section_id"
+        parts = [f"{'#' * level} {node.get('title', '待补标题')}",
+                 f"<!-- {marker}: {node.get('id', '')} -->", "",
+                 (node.get("content") or "").strip()]
+        for child in node.get("subsections") or []:
+            parts.extend(["", render(child, level + 1)])
+        return "\n".join(parts).strip()
+    return render(chapter, 1) + "\n"
 
 
 def generate(project_dir: str | Path) -> None:
@@ -106,23 +100,14 @@ def generate(project_dir: str | Path) -> None:
             draft_path.write_text(make_draft(ch), encoding="utf-8")
 
     index = project / "00_project" / "thesis_master_index.md"
-    thesis_title = state.get("thesis", {}).get("title") or "未命名硕士论文"
-    index.write_text(
-        "# Thesis Master Index\n\n"
-        f"Thesis title: {thesis_title}\n\n"
-        f"Updated: {datetime.now().isoformat()}\n\n"
-        "## Outline\n\n"
-        + "\n".join(outline_lines(chapters))
-        + "\n",
-        encoding="utf-8",
-    )
+    text = index.read_text(encoding="utf-8") if index.exists() else "# 论文总索引\n\n"
+    marker = "<!-- generated-outline -->"
+    if marker in text:
+        text = text.replace(marker, "\n".join(outline_lines(chapters)), 1)
+        index.write_text(text, encoding="utf-8")
     progress = project / "00_project" / "writing_progress.md"
-    progress.write_text(
-        "# Writing Progress\n\n"
-        + "\n".join(f"- [ ] {c.get('title', '未命名章节')}" for c in l1)
-        + "\n",
-        encoding="utf-8",
-    )
+    if not progress.exists() or "- 已初始化上海理工大学硕士论文工作区。" in progress.read_text(encoding="utf-8"):
+        progress.write_text("# 写作进度\n\n" + "\n".join(f"- [ ] {c.get('title', '未命名章节')}" for c in l1) + "\n", encoding="utf-8")
     write_state(project, state)
     print(project / "03_chapters")
 
